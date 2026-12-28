@@ -46,34 +46,97 @@ Variants without sidechain audio ports fall back to the program input.
 
 ## Build and test
 
-The workspace is expected at `lsp-plugins/nightly-work/` inside an LSP source
-checkout. Build and test outputs are written under this directory's `build/`.
+This repository contains the Dynamic EQ contribution, not a complete,
+standalone LSP checkout. To build it, download both this repository and the
+full upstream LSP source repository. The Dynamic EQ files must be overlaid onto
+the matching paths inside the LSP checkout.
 
-### Standalone DSP tests
+### 1. Get both repositories
 
-From `nightly-work/`:
+Choose a workspace directory and clone the full LSP repository and this
+Dynamic EQ repository into it. Replace the second URL with the GitHub URL of
+this repository:
 
 ```sh
+mkdir dynamic-eq-work
+cd dynamic-eq-work
+git clone <LSP_REPOSITORY_URL> lsp-plugins
+git clone <DYNAMIC_EQ_REPOSITORY_URL> dynamic-eq
+```
+
+The names can differ, but the resulting layout before copying should look like
+this:
+
+```text
+dynamic-eq-work/
+├── lsp-plugins/                 # Full upstream LSP checkout
+│   ├── .config.mk               # LSP build configuration
+│   └── modules/                 # LSP framework and dependencies
+└── dynamic-eq/                  # This GitHub repository
+    ├── modules/
+    │   └── lsp-plugins-dyna-processor/
+    └── nightly-work/
+```
+
+### 2. Copy the Dynamic EQ files into the LSP checkout
+
+Run these commands from `dynamic-eq-work/`. They preserve the expected paths
+and merge the Dynamic EQ module into the upstream `modules/` directory:
+
+```sh
+cp -a dynamic-eq/modules/lsp-plugins-dyna-processor \
+  lsp-plugins/modules/
+cp -a dynamic-eq/nightly-work lsp-plugins/
+```
+
+The final relevant layout must be:
+
+```text
+dynamic-eq-work/
+└── lsp-plugins/
+    ├── .config.mk
+    ├── modules/
+    │   ├── lsp-plugin-fw/
+    │   ├── lsp-dsp-units/
+    │   ├── ... other upstream modules ...
+    │   └── lsp-plugins-dyna-processor/  # Copied from dynamic-eq/modules/
+    └── nightly-work/                     # Copied from dynamic-eq/
+        ├── Makefile
+        └── src/dynamic_eq/
+```
+
+Do not copy the Dynamic EQ repository's root `README.md` over the upstream
+LSP repository's root README. The `nightly-work/Makefile` expects its parent
+directory to be the full LSP checkout, including `.config.mk` and the LSP
+dependency modules. The full checkout must also have the build prerequisites
+required by LSP.
+
+### 3. Build and run the standalone DSP tests
+
+From the LSP checkout:
+
+```sh
+cd lsp-plugins/nightly-work
 make test
 ```
 
-This builds the standalone mono/eight-band and stereo tests against the LSP
-DSP-units libraries, then runs them. The tests cover dynamic gain action and
-recovery, threshold and ratio behavior, Feed-forward versus External
-detection, stereo linking and channel state, planar/interleaved processing,
-parameter changes, and non-finite input handling.
+The Makefile reads `../.config.mk`, creates a local configuration copy under
+`nightly-work/build/`, builds the required LSP DSP dependencies, then builds
+and runs the mono/eight-band and stereo test executables. It does not fetch
+sources. If `.config.mk` is missing, configure the full LSP checkout using its
+upstream build instructions before running this command.
 
-### LV2 plugin and UI
+### 4. Build the LV2 plugin and UI
 
-From `nightly-work/`:
+Still from `lsp-plugins/nightly-work/`:
 
 ```sh
 make -C ../modules/lsp-plugin-fw/src lv2 \
   CONFIG="$PWD/build/lsp-config.mk" EXT_FLAGS=-UUSE_LIBXRANDR
 ```
 
-This uses the existing LSP source/build configuration and builds the LV2
-wrappers, including the plugin UI. The packaged bundle is:
+This builds the LV2 wrappers, including the plugin UI, using the LSP checkout
+and configuration. The generated bundle is:
 
 ```text
 lsp-dynamic-eq.lv2/
@@ -108,4 +171,3 @@ band's Detector source control.
 
 See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for the detailed verification
 record and remaining work.
-
