@@ -8,6 +8,12 @@ compact UI, and standalone DSP tests.
 > release. The LV2 bundle and the source module are built from the LSP source
 > tree in this workspace.
 
+> [!WARNING]
+> **AI-authored project:** This project was written with **Qwen3.5:4B** and
+> **GPT-6 Luna**. Treat the code and documentation as AI-generated
+> contributions: review and test them carefully before using them in
+> production. This is an explicit notice, not an official LSP endorsement.
+
 ## Features
 
 - Eight independently configurable EQ bands.
@@ -51,6 +57,12 @@ standalone LSP checkout. To build it, download both this repository and the
 full upstream LSP source repository. The Dynamic EQ files must be overlaid onto
 the matching paths inside the LSP checkout.
 
+> **Before building:** Read
+> [`modules/lsp-plugins-dyna-eq/README.md`](modules/lsp-plugins-dyna-eq/README.md)
+> first. It contains the module-specific build prerequisites and instructions.
+> The steps below describe how to integrate this repository with a full LSP
+> checkout.
+
 ### 1. Get both repositories
 
 Choose a workspace directory and clone the full LSP repository and this
@@ -74,7 +86,7 @@ dynamic-eq-work/
 │   └── modules/                 # LSP framework and dependencies
 └── dynamic-eq/                  # This GitHub repository
     ├── modules/
-    │   └── lsp-plugins-dyna-processor/
+    │   └── lsp-plugins-dyna-eq/
     └── nightly-work/
 ```
 
@@ -84,9 +96,29 @@ Run these commands from `dynamic-eq-work/`. They preserve the expected paths
 and merge the Dynamic EQ module into the upstream `modules/` directory:
 
 ```sh
-cp -a dynamic-eq/modules/lsp-plugins-dyna-processor \
+cp -a dynamic-eq/modules/lsp-plugins-dyna-eq \
   lsp-plugins/modules/
 cp -a dynamic-eq/nightly-work lsp-plugins/
+```
+
+The new module must also be registered in the full LSP checkout's root
+`modules.mk` and `plugins.mk` (do not replace either file with a partial
+copy). Add the module definition alongside the other plugin modules:
+
+```make
+LSP_PLUGINS_DYNA_EQ_VERSION := 1.0.0
+LSP_PLUGINS_DYNA_EQ_NAME    := lsp-plugins-dyna-eq
+LSP_PLUGINS_DYNA_EQ_TYPE    := plug
+LSP_PLUGINS_DYNA_EQ_URL_RO  := https://github.com/lsp-plugins/lsp-plugins-dyna-eq.git
+LSP_PLUGINS_DYNA_EQ_URL_RW  := git@github.com:lsp-plugins/lsp-plugins-dyna-eq.git
+```
+
+Also add `LSP_PLUGINS_DYNA_EQ` to the root `PLUGIN_DEPENDENCIES` list in
+`plugins.mk`, then regenerate the checkout configuration:
+
+```sh
+cd lsp-plugins
+make config
 ```
 
 The final relevant layout must be:
@@ -99,7 +131,7 @@ dynamic-eq-work/
     │   ├── lsp-plugin-fw/
     │   ├── lsp-dsp-units/
     │   ├── ... other upstream modules ...
-    │   └── lsp-plugins-dyna-processor/  # Copied from dynamic-eq/modules/
+    │   └── lsp-plugins-dyna-eq/         # Copied from dynamic-eq/modules/
     └── nightly-work/                     # Copied from dynamic-eq/
         ├── Makefile
         └── src/dynamic_eq/
@@ -128,19 +160,18 @@ upstream build instructions before running this command.
 
 ### 4. Build the LV2 plugin and UI
 
-Still from `lsp-plugins/nightly-work/`:
+From the LSP checkout root:
 
 ```sh
-make -C ../modules/lsp-plugin-fw/src lv2 \
-  CONFIG="$PWD/build/lsp-config.mk" EXT_FLAGS=-UUSE_LIBXRANDR
+make -C modules/lsp-plugins-dyna-eq lv2 EXT_FLAGS=-UUSE_LIBXRANDR
 ```
 
-This builds the LV2 wrappers, including the plugin UI, using the LSP checkout
-and configuration. The generated bundle is:
+This delegates to the LSP plugin framework build and builds the LV2 wrapper
+and UI using the regenerated root `.config.mk`. The build products are placed
+under `.build/target/lsp-plugin-fw/`.
 
-```text
-lsp-dynamic-eq.lv2/
-```
+To compile only the module's metadata, DSP/plugin and UI objects, use the same
+module Makefile with the `compile` target instead of `lv2`.
 
 To try it in a host, add the bundle's parent directory to `LV2_PATH`, rescan
 plugins, and instantiate one of the four variants above. For External
