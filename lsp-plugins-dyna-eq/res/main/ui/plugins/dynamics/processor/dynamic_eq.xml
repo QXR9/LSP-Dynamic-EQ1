@@ -1,0 +1,30 @@
+<plugin resizable="true">
+	<vbox spacing="4" pad="6">
+		<group text="Eight-band Dynamic EQ" ipadding="4" expand="true">
+			<grid rows="9" cols="9" spacing="2" expand="true">
+				<label text="Band" pad="4"/>
+				<label text="Enable" pad="4"/>
+				<label text="Frequency (Hz)" pad="4"/>
+				<label text="Gain (dB)" pad="4"/>
+				<label text="Q" pad="4"/>
+				<label text="Threshold (dB)" pad="4"/>
+				<label text="Attack (ms)" pad="4"/>
+				<label text="Release (ms)" pad="4"/>
+				<label text="Ratio" pad="4"/>
+
+				<ui:for id="i" first="1" last="8" step="1">
+					<label text="Band ${i}" pad="4"/>
+					<button id="b${i}on" text="On" led="true" size="20"/>
+					<vbox spacing="1" pad="2"><knob id="b${i}fq" size="20"/><value id="b${i}fq"/></vbox>
+					<vbox spacing="1" pad="2"><knob id="b${i}gn" size="20"/><value id="b${i}gn"/></vbox>
+					<vbox spacing="1" pad="2"><knob id="b${i}q" size="20"/><value id="b${i}q"/></vbox>
+					<vbox spacing="1" pad="2"><knob id="b${i}th" size="20"/><value id="b${i}th"/></vbox>
+					<vbox spacing="1" pad="2"><knob id="b${i}at" size="20"/><value id="b${i}at"/></vbox>
+					<vbox spacing="1" pad="2"><knob id="b${i}rl" size="20"/><value id="b${i}rl"/></vbox>
+					<vbox spacing="1" pad="2"><knob id="b${i}rt" size="20"/><value id="b${i}rt"/></vbox>
+				</ui:for>
+			</grid>
+		</group>
+		<label text="Each band has independent EQ and dynamics controls." pad="4"/>
+	</vbox>
+</plugin>
