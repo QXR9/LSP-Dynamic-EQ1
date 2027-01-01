@@ -8,6 +8,7 @@
 #include <lsp-plug.in/dsp-units/filters/DynamicFilters.h>
 #include <lsp-plug.in/dsp-units/filters/Equalizer.h>
 #include <lsp-plug.in/dsp-units/util/Sidechain.h>
+#include <lsp-plug.in/dsp-units/util/SpectralSplitter.h>
 
 #include <array>
 #include <atomic>
@@ -38,6 +39,8 @@ namespace lsp
             {
             public:
                 static constexpr std::size_t MAX_BANDS = 8;
+                static constexpr std::size_t SPECTRAL_RANK = 10;
+                static constexpr std::size_t SPECTRAL_SIZE = 1U << SPECTRAL_RANK;
 
                 explicit DynamicFilterBank(float sample_rate = 48000.0f) noexcept;
                 DynamicFilterBank(const DynamicFilterBank &) = delete;
@@ -69,6 +72,10 @@ namespace lsp
                                         std::size_t frames) noexcept;
 
                 float sampleRate() const noexcept { return sample_rate_; }
+                std::size_t latency() const noexcept
+                {
+                    return spectral_splitters_[0].latency();
+                }
 
             private:
                 static constexpr std::size_t CHANNELS = 2;
@@ -95,7 +102,23 @@ namespace lsp
                     std::atomic<std::uint32_t> sidechain_lpf_slope{0};
                     std::atomic<std::uint32_t> sidechain_lpf_hz{0};
                     std::atomic<std::uint32_t> dynamic_enabled{0};
+                    std::atomic<std::uint32_t> spectral_enabled{0};
+                    std::atomic<std::uint32_t> spectral_sensitivity{0};
                     std::atomic<std::uint32_t> enabled{0};
+                };
+
+                struct SpectralState
+                {
+                    std::array<float, SPECTRAL_SIZE> sidechain_magnitude{};
+                    std::array<std::array<float, SPECTRAL_SIZE>, MAX_BANDS> gain_db{};
+                    float *output = nullptr;
+                    bool sidechain_ready = false;
+                };
+
+                struct SpectralCallbackContext
+                {
+                    SpectralState *state = nullptr;
+                    bool is_sidechain = false;
                 };
 
                 struct ChannelState
@@ -120,6 +143,11 @@ namespace lsp
                 std::array<ChannelState, CHANNELS> channels_;
                 std::array<std::array<lsp::dspu::Compressor, 2>, MAX_BANDS> compressors_;
                 std::array<std::array<lsp::dspu::Sidechain, 2>, MAX_BANDS> envelopes_;
+                std::array<lsp::dspu::SpectralSplitter, CHANNELS> spectral_splitters_;
+                std::array<lsp::dspu::SpectralSplitter, CHANNELS> sidechain_splitters_;
+                std::array<SpectralState, CHANNELS> spectral_state_{};
+                std::array<SpectralCallbackContext, CHANNELS> spectral_context_{};
+                std::array<SpectralCallbackContext, CHANNELS> sidechain_context_{};
                 float sample_rate_;
                 std::size_t crossfade_samples_;
                 bool initialized_;
@@ -131,6 +159,15 @@ namespace lsp
                                        band_params &destination) noexcept;
                 static void writeParams(AtomicBandParams &destination,
                                         const band_params &source) noexcept;
+                static void processSpectrum(void *object, void *subject, float *output,
+                                            const float *input, std::size_t rank);
+                static void processSpectralOutput(void *object, void *subject,
+                                                  const float *samples,
+                                                  std::size_t first,
+                                                  std::size_t count);
+                void processSpectrumFrame(SpectralCallbackContext &context,
+                                          float *output, const float *input,
+                                          std::size_t rank) noexcept;
                 bool applyBandParams(std::size_t band_index,
                                      const band_params &params,
                                      std::size_t filter_slot) noexcept;

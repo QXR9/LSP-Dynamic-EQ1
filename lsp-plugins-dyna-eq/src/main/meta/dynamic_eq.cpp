@@ -3,7 +3,7 @@
 #include <lsp-plug.in/shared/meta/developers.h>
 #include <private/meta/dynamic_eq.h>
 
-#define DYNAMIC_EQ_VERSION LSP_MODULE_VERSION(1, 0, 0)
+#define DYNAMIC_EQ_VERSION LSP_MODULE_VERSION(1, 2, 0)
 
 namespace lsp
 {
@@ -135,6 +135,17 @@ namespace lsp
             DYNAMIC_EQ_BAND_PORTS(4, 630.0f), DYNAMIC_EQ_BAND_PORTS(5, 1600.0f), \
             DYNAMIC_EQ_BAND_PORTS(6, 4000.0f), DYNAMIC_EQ_BAND_PORTS(7, 10000.0f)
 
+        // Appended after the existing ports to preserve their LV2 port indices.
+        #define DYNAMIC_EQ_SPECTRAL_PORTS(n) \
+            SWITCH("sp_" #n, "Spectral processing enable " #n, "Spectral " #n, 0.0f), \
+            CONTROL_ALL("ss_" #n, "Spectral sensitivity " #n, "Sensitivity " #n, U_PERCENT, 0.0f, 100.0f, 50.0f, 0.1f)
+
+        #define DYNAMIC_EQ_SPECTRAL_BANDS \
+            DYNAMIC_EQ_SPECTRAL_PORTS(0), DYNAMIC_EQ_SPECTRAL_PORTS(1), \
+            DYNAMIC_EQ_SPECTRAL_PORTS(2), DYNAMIC_EQ_SPECTRAL_PORTS(3), \
+            DYNAMIC_EQ_SPECTRAL_PORTS(4), DYNAMIC_EQ_SPECTRAL_PORTS(5), \
+            DYNAMIC_EQ_SPECTRAL_PORTS(6), DYNAMIC_EQ_SPECTRAL_PORTS(7)
+
         #define DYNAMIC_EQ_COMMON_PORTS \
             AMP_GAIN("g_in", "Input gain", "Input gain", 1.0f, 10.0f), \
             AMP_GAIN("g_out", "Output gain", "Output gain", 1.0f, 10.0f), \
@@ -169,6 +180,7 @@ namespace lsp
             MESH("ofg", "Output spectrum graph", 2, 640),
             METER_GAIN("im", "Input signal meter", GAIN_AMP_P_12_DB),
             METER_GAIN("sm", "Output signal meter", GAIN_AMP_P_12_DB),
+            DYNAMIC_EQ_SPECTRAL_BANDS,
             PORTS_END
         };
 
@@ -189,6 +201,7 @@ namespace lsp
             METER_GAIN("sml", "Output signal meter Left", GAIN_AMP_P_12_DB),
             METER_GAIN("imr", "Input signal meter Right", GAIN_AMP_P_12_DB),
             METER_GAIN("smr", "Output signal meter Right", GAIN_AMP_P_12_DB),
+            DYNAMIC_EQ_SPECTRAL_BANDS,
             PORTS_END
         };
 
@@ -204,6 +217,7 @@ namespace lsp
             MESH("ofg", "Output spectrum graph", 2, 640),
             METER_GAIN("im", "Input signal meter", GAIN_AMP_P_12_DB),
             METER_GAIN("sm", "Output signal meter", GAIN_AMP_P_12_DB),
+            DYNAMIC_EQ_SPECTRAL_BANDS,
             PORTS_END
         };
 
@@ -225,6 +239,7 @@ namespace lsp
             METER_GAIN("sml", "Output signal meter Left", GAIN_AMP_P_12_DB),
             METER_GAIN("imr", "Input signal meter Right", GAIN_AMP_P_12_DB),
             METER_GAIN("smr", "Output signal meter Right", GAIN_AMP_P_12_DB),
+            DYNAMIC_EQ_SPECTRAL_BANDS,
             PORTS_END
         };
 

@@ -29,6 +29,9 @@ namespace lsp
             std::uint32_t sidechain_lpf_slope = 0; // 0: off, otherwise 12 dB/oct steps
             float sidechain_lpf_hz = 20000.0f;
             bool dynamic_enabled = false;
+            bool spectral_enabled = false;
+            // Higher values make smaller spectral peaks/overlaps trigger.
+            float spectral_sensitivity = 50.0f;
             bool enabled = false;
         };
 

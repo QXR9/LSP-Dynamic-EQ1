@@ -279,10 +279,12 @@
 
 				<cgroup id="bsel" text="Choose band view" width.min="640" height.min="210">
 					<!-- All-bands overview: matrix layout inspired by mb-compressor. -->
-					<grid rows="8" cols="9" transpose="true" spacing="3" bg.color="bg">
+					<grid rows="10" cols="9" transpose="true" spacing="3" bg.color="bg">
 						<label text="Band" pad.v="4" bg.color="bg_schema"/>
 						<label text="Filter type" pad.v="4" bg.color="bg_schema"/>
 						<label text="Dynamic" pad.v="4" bg.color="bg_schema"/>
+						<label text="Spectral" pad.v="4" bg.color="bg_schema"/>
+						<label text="Sensitivity" pad.v="4" bg.color="bg_schema"/>
 						<label text="Frequency" pad.v="4" bg.color="bg_schema"/>
 						<label text="Gain / range" pad.v="4" bg.color="bg_schema"/>
 						<label text="Q" pad.v="4" bg.color="bg_schema"/>
@@ -293,6 +295,8 @@
 								<label text="labels.chan.num_id" text:id="${:i+1}" pad.v="4"/>
 								<combo id="ft_${i}" fill="true"/>
 								<button id="dy_${i}" text="Dynamic" led="true" height="19" fill="true"/>
+								<button id="sp_${i}" text="Spectral" led="true" height="19" fill="true"/>
+								<hbox spacing="1"><knob id="ss_${i}" size="15" scolor="threshold"/><value id="ss_${i}" width.min="38" detailed="false"/></hbox>
 								<vbox spacing="1"><knob id="f_${i}" size="16" scolor="cycle"/><value id="f_${i}" width.min="48" detailed="false"/></vbox>
 								<vbox spacing="1"><knob id="g_${i}" size="16" scolor="cycle"/><value id="g_${i}" width.min="48" detailed="false"/></vbox>
 								<vbox spacing="1"><knob id="q_${i}" size="16" scolor="cycle"/><value id="q_${i}" width.min="48" detailed="false"/></vbox>
@@ -309,9 +313,20 @@
 								<label text="labels.chan.num_id" text:id="${:i+1}" font.bold="true"/>
 								<void hexpand="true"/>
 								<button id="dy_${i}" text="Dynamic" led="true" height="22"/>
+								<button id="sp_${i}" text="Spectral" led="true" height="22"/>
 								<button ui:id="filter_solo_${i}" id="xs_${i}" text="Solo" led="true" height="22"/>
 								<button ui:id="filter_mute_${i}" id="xm_${i}" text="Mute" led="true" height="22"/>
 							</hbox>
+
+							<group text="Spectral processing" ipadding="5" expand="true">
+								<hbox spacing="6">
+									<label text="Sensitivity"/>
+									<knob id="ss_${i}" size="18" scolor="threshold"/>
+									<value id="ss_${i}" width.min="48" detailed="false"/>
+									<void hexpand="true"/>
+									<label text="Uses Detector Source: Feed-forward resonance tracking / External spectral ducking"/>
+								</hbox>
+							</group>
 
 							<group text="EQ filter" ipadding="5" expand="true">
 								<hbox spacing="5">

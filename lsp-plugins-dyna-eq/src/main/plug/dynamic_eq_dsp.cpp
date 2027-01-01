@@ -41,6 +41,8 @@ namespace lsp
                            a.sidechain_lpf_slope == b.sidechain_lpf_slope &&
                            a.sidechain_lpf_hz == b.sidechain_lpf_hz &&
                            a.dynamic_enabled == b.dynamic_enabled &&
+                           a.spectral_enabled == b.spectral_enabled &&
+                           a.spectral_sensitivity == b.spectral_sensitivity &&
                            a.enabled == b.enabled;
                 }
 
@@ -87,6 +89,27 @@ namespace lsp
 
                 for (std::size_t i = 0; i < MAX_BANDS; ++i)
                     writeParams(params_[i], band_params{});
+
+                // The spectral splitters are always active so changing the
+                // per-band Spectral switches never changes plugin latency.
+                // LSP allocates their frame and FFT buffers here, not on audio.
+                for (std::size_t channel = 0; channel < CHANNELS; ++channel)
+                {
+                    spectral_context_[channel] = { &spectral_state_[channel], false };
+                    sidechain_context_[channel] = { &spectral_state_[channel], true };
+                    if ((spectral_splitters_[channel].init(SPECTRAL_RANK, 1) != STATUS_OK) ||
+                        (sidechain_splitters_[channel].init(SPECTRAL_RANK, 1) != STATUS_OK) ||
+                        (spectral_splitters_[channel].bind(
+                            0, this, &spectral_context_[channel],
+                            processSpectrum, processSpectralOutput) != STATUS_OK) ||
+                        (sidechain_splitters_[channel].bind(
+                            0, this, &sidechain_context_[channel],
+                            processSpectrum, nullptr) != STATUS_OK))
+                    {
+                        initialized_ = false;
+                        return;
+                    }
+                }
 
                 for (ChannelState &channel : channels_)
                 {
@@ -193,8 +216,11 @@ namespace lsp
                        std::isfinite(params.sidechain_lpf_hz) &&
                        params.sidechain_hpf_hz >= 20.0f &&
                        params.sidechain_hpf_hz <= sample_rate * 0.49f &&
-                       params.sidechain_lpf_hz >= 20.0f &&
-                       params.sidechain_lpf_hz <= sample_rate * 0.49f;
+                        params.sidechain_lpf_hz >= 20.0f &&
+                        params.sidechain_lpf_hz <= sample_rate * 0.49f &&
+                        std::isfinite(params.spectral_sensitivity) &&
+                        params.spectral_sensitivity >= 0.0f &&
+                        params.spectral_sensitivity <= 100.0f;
             }
 
             void DynamicFilterBank::writeParams(AtomicBandParams &destination,
@@ -235,6 +261,10 @@ namespace lsp
                                                     std::memory_order_seq_cst);
                 destination.dynamic_enabled.store(source.dynamic_enabled ? 1U : 0U,
                                                   std::memory_order_seq_cst);
+                destination.spectral_enabled.store(source.spectral_enabled ? 1U : 0U,
+                                                   std::memory_order_seq_cst);
+                destination.spectral_sensitivity.store(
+                    encodeFloat(source.spectral_sensitivity), std::memory_order_seq_cst);
                 destination.enabled.store(source.enabled ? 1U : 0U,
                                           std::memory_order_seq_cst);
                 destination.sequence.fetch_add(1, std::memory_order_seq_cst);
@@ -281,12 +311,190 @@ namespace lsp
                     decodeFloat(source.sidechain_lpf_hz.load(std::memory_order_seq_cst));
                 destination.dynamic_enabled =
                     source.dynamic_enabled.load(std::memory_order_seq_cst) != 0U;
+                destination.spectral_enabled =
+                    source.spectral_enabled.load(std::memory_order_seq_cst) != 0U;
+                destination.spectral_sensitivity =
+                    decodeFloat(source.spectral_sensitivity.load(std::memory_order_seq_cst));
                 destination.enabled =
                     source.enabled.load(std::memory_order_seq_cst) != 0U;
 
                 const std::uint32_t after =
                     source.sequence.load(std::memory_order_seq_cst);
                 return before == after && (after & 1U) == 0U;
+            }
+
+            void DynamicFilterBank::processSpectrum(void *object, void *subject,
+                                                    float *output, const float *input,
+                                                    std::size_t rank)
+            {
+                DynamicFilterBank *self = static_cast<DynamicFilterBank *>(object);
+                SpectralCallbackContext &context =
+                    *static_cast<SpectralCallbackContext *>(subject);
+                self->processSpectrumFrame(context, output, input, rank);
+            }
+
+            void DynamicFilterBank::processSpectralOutput(void *object, void *subject,
+                                                          const float *samples,
+                                                          std::size_t first,
+                                                          std::size_t count)
+            {
+                (void)object;
+                SpectralCallbackContext &context =
+                    *static_cast<SpectralCallbackContext *>(subject);
+                if (context.state == nullptr || context.state->output == nullptr)
+                    return;
+                std::copy(samples, samples + count, context.state->output + first);
+            }
+
+            void DynamicFilterBank::processSpectrumFrame(
+                SpectralCallbackContext &context, float *output,
+                const float *input, std::size_t rank) noexcept
+            {
+                SpectralState &state = *context.state;
+                const std::size_t size = std::size_t(1) << rank;
+                const std::size_t bins = size / 2 + 1;
+
+                // Packed complex FFT data has two floats per bin. Keep a copy
+                // so untouched bins retain their phase exactly.
+                std::copy(input, input + size * 2, output);
+                if (context.is_sidechain)
+                {
+                    lsp::dsp::pcomplex_mod(state.sidechain_magnitude.data(), input, size);
+                    state.sidechain_ready = true;
+                    return;
+                }
+
+                std::array<float, SPECTRAL_SIZE> magnitude{};
+                lsp::dsp::pcomplex_mod(magnitude.data(), input, size);
+                const float bin_hz = sample_rate_ / static_cast<float>(size);
+                const float frame_seconds =
+                    static_cast<float>(size / 2) / sample_rate_;
+                float sensitivity[MAX_BANDS]{};
+                float attack_step[MAX_BANDS]{};
+                float release_step[MAX_BANDS]{};
+                for (std::size_t band = 0; band < MAX_BANDS; ++band)
+                {
+                    const band_params &params = cached_params_[band];
+                    sensitivity[band] = params.spectral_sensitivity;
+                    attack_step[band] = 1.0f - std::exp(
+                        -frame_seconds / std::max(0.0001f, params.attack_ms * 0.001f));
+                    release_step[band] = 1.0f - std::exp(
+                        -frame_seconds / std::max(0.001f, params.release_ms * 0.001f));
+                }
+
+                for (std::size_t bin = 1; bin + 1 < bins; ++bin)
+                {
+                    const float frequency = static_cast<float>(bin) * bin_hz;
+                    float combined_reduction_db = 0.0f;
+                    for (std::size_t band = 0; band < MAX_BANDS; ++band)
+                    {
+                        const band_params &params = cached_params_[band];
+                        float desired_reduction_db = 0.0f;
+                        if (params.enabled && params.spectral_enabled)
+                        {
+                            // The EQ band's center/Q define the spectral
+                            // search window; the equalizer filter type itself
+                            // remains independent of this detector.
+                            const float half_width = std::max(
+                                bin_hz, params.frequency_hz /
+                                    (2.0f * std::max(0.25f, params.q)));
+                            const float distance = std::fabs(frequency - params.frequency_hz);
+                            if (distance < half_width)
+                            {
+                                const float edge = std::clamp(
+                                    1.0f - distance / half_width, 0.0f, 1.0f);
+                                const float weight = edge * edge * (3.0f - 2.0f * edge);
+                                const float target_mag = std::max(magnitude[bin], 1.0e-12f);
+
+                                if ((params.detector_source == 1U) &&
+                                    state.sidechain_ready)
+                                {
+                                    float sidechain_mag =
+                                        std::max(state.sidechain_magnitude[bin], 1.0e-12f);
+                                    // Apply the existing sidechain HPF/LPF
+                                    // settings as smooth spectral slopes.
+                                    if ((params.sidechain_hpf_slope > 0U) &&
+                                        (frequency < params.sidechain_hpf_hz))
+                                    {
+                                        const float octaves = std::log2(
+                                            params.sidechain_hpf_hz / frequency);
+                                        sidechain_mag *= dbToAmplitude(
+                                            -12.0f * params.sidechain_hpf_slope * octaves);
+                                    }
+                                    if ((params.sidechain_lpf_slope > 0U) &&
+                                        (frequency > params.sidechain_lpf_hz))
+                                    {
+                                        const float octaves = std::log2(
+                                            frequency / params.sidechain_lpf_hz);
+                                        sidechain_mag *= dbToAmplitude(
+                                            -12.0f * params.sidechain_lpf_slope * octaves);
+                                    }
+
+                                    // Both signals must contain energy here.
+                                    // Sensitivity lowers the required
+                                    // sidechain-over-target level difference.
+                                    if ((target_mag > 1.0e-6f) &&
+                                        (sidechain_mag > 1.0e-6f))
+                                    {
+                                        const float difference_db = 20.0f * std::log10(
+                                            sidechain_mag / target_mag);
+                                        const float threshold_db =
+                                            12.0f - sensitivity[band] * 0.24f;
+                                        desired_reduction_db = std::clamp(
+                                            (difference_db - threshold_db) * 0.5f *
+                                                weight,
+                                            0.0f, 12.0f);
+                                    }
+                                }
+                                else
+                                {
+                                    // Compare each bin with nearby spectral
+                                    // energy. A narrow excess is treated as a
+                                    // resonance; broad tonal balance is not.
+                                    float neighbors = 0.0f;
+                                    std::size_t neighbor_count = 0;
+                                    for (std::size_t delta = 2; delta <= 8; ++delta)
+                                    {
+                                        if (bin >= delta)
+                                        {
+                                            neighbors += magnitude[bin - delta];
+                                            ++neighbor_count;
+                                        }
+                                        if (bin + delta < bins)
+                                        {
+                                            neighbors += magnitude[bin + delta];
+                                            ++neighbor_count;
+                                        }
+                                    }
+                                    const float local_floor = std::max(
+                                        neighbors / std::max<std::size_t>(1, neighbor_count),
+                                        1.0e-12f);
+                                    const float prominence_db = 20.0f * std::log10(
+                                        target_mag / local_floor);
+                                    const float threshold_db =
+                                        (100.0f - sensitivity[band]) * 0.18f;
+                                    desired_reduction_db = std::clamp(
+                                        (prominence_db - threshold_db) * 0.5f * weight,
+                                        0.0f, 12.0f);
+                                }
+                            }
+                        }
+
+                        float &current_db = state.gain_db[band][bin];
+                        const float step = (desired_reduction_db > -current_db)
+                            ? attack_step[band] : release_step[band];
+                        current_db += (-desired_reduction_db - current_db) * step;
+                        combined_reduction_db += current_db;
+                    }
+
+                    const float gain = dbToAmplitude(
+                        std::max(-24.0f, combined_reduction_db));
+                    const std::size_t mirror = size - bin;
+                    output[2 * bin] *= gain;
+                    output[2 * bin + 1] *= gain;
+                    output[2 * mirror] *= gain;
+                    output[2 * mirror + 1] *= gain;
+                }
             }
 
             bool DynamicFilterBank::applyBandParams(std::size_t band_index,
@@ -419,6 +627,15 @@ namespace lsp
                 for (auto &band_compressors : compressors_)
                     for (lsp::dspu::Compressor &compressor : band_compressors)
                         compressor.set_sample_rate(static_cast<std::size_t>(sample_rate_));
+                for (std::size_t channel = 0; channel < CHANNELS; ++channel)
+                {
+                    spectral_splitters_[channel].clear();
+                    sidechain_splitters_[channel].clear();
+                    spectral_state_[channel].sidechain_magnitude.fill(0.0f);
+                    spectral_state_[channel].sidechain_ready = false;
+                    for (auto &band_gain : spectral_state_[channel].gain_db)
+                        band_gain.fill(0.0f);
+                }
 
                 for (std::size_t i = 0; i < MAX_BANDS; ++i)
                 {
@@ -492,13 +709,47 @@ namespace lsp
                 std::array<float, MAX_CHART_POINTS> real{};
                 std::array<float, MAX_CHART_POINTS> imaginary{};
                 const std::size_t slot = active_filter_[band_index];
-                if (!channels_[0].equalizer[slot].freq_chart(
+                const bool has_eq_filter =
+                    params.filter_type != lsp::dspu::FLT_NONE;
+                if (has_eq_filter &&
+                    !channels_[0].equalizer[slot].freq_chart(
                         band_index, real.data(), imaginary.data(), frequencies,
                         dbToAmplitude(current_gain_db_[band_index]), count))
                     return false;
 
                 for (std::size_t i = 0; i < count; ++i)
-                    magnitude[i] = std::hypot(real[i], imaginary[i]);
+                {
+                    float response = has_eq_filter
+                        ? std::hypot(real[i], imaginary[i]) : 1.0f;
+                    if (params.spectral_enabled)
+                    {
+                        // Reuse the live FFT gain state for the graph: this
+                        // adds no analysis pass and draws the approximate cut
+                        // envelope as a frequency-dependent response dip.
+                        const float bin = std::clamp(
+                            frequencies[i] * static_cast<float>(SPECTRAL_SIZE) /
+                                sample_rate_,
+                            0.0f, static_cast<float>(SPECTRAL_SIZE / 2));
+                        const std::size_t lower = static_cast<std::size_t>(bin);
+                        const std::size_t upper = std::min(
+                            lower + 1, SPECTRAL_SIZE / 2);
+                        const float fraction = bin - static_cast<float>(lower);
+                        float reduction_db = 0.0f;
+                        for (std::size_t channel = 0; channel < CHANNELS; ++channel)
+                        {
+                            const float channel_db =
+                                spectral_state_[channel].gain_db[band_index][lower] +
+                                (spectral_state_[channel].gain_db[band_index][upper] -
+                                 spectral_state_[channel].gain_db[band_index][lower]) *
+                                    fraction;
+                            // The graph is shared in stereo: show whichever
+                            // channel currently has the deeper spectral cut.
+                            reduction_db = std::min(reduction_db, channel_db);
+                        }
+                        response *= dbToAmplitude(reduction_db);
+                    }
+                    magnitude[i] = response;
+                }
                 return true;
             }
 
@@ -689,6 +940,22 @@ namespace lsp
                             const float sc = right_sidechain[offset + i];
                             clean_sidechain_right[i] = std::isfinite(sc) ? sc : 0.0f;
                         }
+                    }
+
+                    // The sidechain analysis frame is advanced before the
+                    // program frame, so the two same-phase FFT windows can be
+                    // compared in the program callback.
+                    spectral_state_[0].sidechain_ready = false;
+                    if (left_sidechain != nullptr)
+                        sidechain_splitters_[0].process(clean_sidechain_left.data(), count);
+                    if (stereo)
+                    {
+                        spectral_state_[1].sidechain_ready = false;
+                        const float *right_sc = (right_sidechain != nullptr)
+                            ? clean_sidechain_right.data()
+                            : clean_sidechain_left.data();
+                        if (left_sidechain != nullptr || right_sidechain != nullptr)
+                            sidechain_splitters_[1].process(right_sc, count);
                     }
 
                     for (std::size_t band_index = 0; band_index < MAX_BANDS; ++band_index)
@@ -903,15 +1170,25 @@ namespace lsp
                                                   ? scratch_left_a.data()
                                                   : scratch_left_b.data();
                     const float *right_final = (MAX_BANDS & 1U)
-                                                   ? scratch_right_a.data()
-                                                   : scratch_right_b.data();
+                                                    ? scratch_right_a.data()
+                                                    : scratch_right_b.data();
+                    spectral_state_[0].output = left_output + offset;
+                    std::fill(left_output + offset, left_output + offset + count, 0.0f);
+                    spectral_splitters_[0].process(left_final, count);
+                    if (stereo)
+                    {
+                        spectral_state_[1].output = right_output + offset;
+                        std::fill(right_output + offset,
+                                  right_output + offset + count, 0.0f);
+                        spectral_splitters_[1].process(right_final, count);
+                    }
                     for (std::size_t i = 0; i < count; ++i)
                     {
-                        const float l = left_final[i];
+                        const float l = left_output[offset + i];
                         left_output[offset + i] = std::isfinite(l) ? l : 0.0f;
                         if (stereo)
                         {
-                            const float r = right_final[i];
+                            const float r = right_output[offset + i];
                             right_output[offset + i] = std::isfinite(r) ? r : 0.0f;
                         }
                     }

@@ -38,6 +38,8 @@ namespace lsp
                     plug::IPort *sidechain_hpf_frequency;
                     plug::IPort *sidechain_lpf_slope;
                     plug::IPort *sidechain_lpf_frequency;
+                    plug::IPort *spectral_enabled;
+                    plug::IPort *spectral_sensitivity;
                 };
 
                 bool stereo_;

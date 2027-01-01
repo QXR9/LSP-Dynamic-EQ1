@@ -160,7 +160,7 @@ namespace lsp
             for (band_ports_t &band : bands_)
                 band = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                          NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                         NULL, NULL, NULL, NULL };
+                         NULL, NULL, NULL, NULL, NULL, NULL };
         }
 
         void dynamic_eq_plugin::init(plug::IWrapper *wrapper, plug::IPort **ports)
@@ -235,6 +235,13 @@ namespace lsp
                 input_meter_[channel] = ports[index++];
                 output_meter_[channel] = ports[index++];
             }
+            // Spectral controls are appended to metadata to avoid shifting any
+            // existing LV2 control/audio port indices.
+            for (band_ports_t &band : bands_)
+            {
+                band.spectral_enabled = ports[index++];
+                band.spectral_sensitivity = ports[index++];
+            }
             update_settings();
         }
 
@@ -289,7 +296,12 @@ namespace lsp
                 params.filter_type = static_cast<lsp::dspu::filter_type_t>(filter_type);
                 params.filter_slope = filter_slope *
                     (static_cast<std::uint32_t>(bands_[i].slope->value()) + 1U);
-                params.enabled = (filter_type != lsp::dspu::FLT_NONE) &&
+                params.spectral_enabled =
+                    bands_[i].spectral_enabled->value() >= 0.5f;
+                params.spectral_sensitivity =
+                    bands_[i].spectral_sensitivity->value();
+                params.enabled = ((filter_type != lsp::dspu::FLT_NONE) ||
+                                  params.spectral_enabled) &&
                                  (bands_[i].mute->value() < 0.5f) &&
                                  (!has_solo || bands_[i].solo->value() >= 0.5f);
                 params.frequency_hz = bands_[i].frequency->value();
@@ -330,6 +342,7 @@ namespace lsp
                 return;
 
             filter_bank_.setSampleRate(static_cast<float>(sample_rate));
+            set_latency(static_cast<ssize_t>(filter_bank_.latency()));
             const size_t channels = stereo_ ? 2 : 1;
             const size_t max_latency = (1 << (FFT_RANK + 1)) +
                                        dspu::OVERSAMPLER_MAX_LATENCY;
@@ -564,9 +577,10 @@ namespace lsp
                 any_pending |= pending[band];
                 if (filter_visible_[band] != NULL)
                     filter_visible_[band]->set_value(
-                        (bands_[band].type->value() >= 0.5f &&
+                        ((bands_[band].type->value() >= 0.5f) ||
+                          (bands_[band].spectral_enabled->value() >= 0.5f)) &&
                          bands_[band].mute->value() < 0.5f &&
-                         (!has_solo || bands_[band].solo->value() >= 0.5f))
+                         (!has_solo || bands_[band].solo->value() >= 0.5f)
                             ? 1.0f : 0.0f);
             }
             if (!any_pending)
